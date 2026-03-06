@@ -7,6 +7,8 @@ import java.util.*;
 import javax.servlet.http.HttpServletRequest;
 import java.io.IOException;
 
+import com.cl.entity.TongzhijiluEntity;
+import com.cl.service.TongzhijiluService;
 import com.cl.utils.ValidatorUtils;
 import org.apache.commons.lang3.StringUtils;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -48,13 +50,8 @@ public class YishengyuyueController {
     @Autowired
     private YishengyuyueService yishengyuyueService;
 
-
-
-
-
-
-
-
+    @Autowired
+    private TongzhijiluService tongzhijiluService;
 
     /**
      * 后台列表
@@ -70,18 +67,12 @@ public class YishengyuyueController {
                     yishengyuyue.setZhanghao((String)request.getSession().getAttribute("username"));
                                     }
                                                                                                                                                                                 EntityWrapper<YishengyuyueEntity> ew = new EntityWrapper<YishengyuyueEntity>();
-                                                                                                                                                                                                                        
+                                                                                                                                                                                                        
         
         
         PageUtils page = yishengyuyueService.queryPage(params, MPUtil.sort(MPUtil.between(MPUtil.likeOrEq(ew, yishengyuyue), params), params));
         return R.ok().put("data", page);
     }
-
-
-
-
-
-
 
     /**
      * 前端列表
@@ -139,8 +130,6 @@ public class YishengyuyueController {
     }
     
 
-
-
     /**
      * 后端保存
      */
@@ -157,13 +146,80 @@ public class YishengyuyueController {
      */
     @SysLog("新增医生预约")
     @RequestMapping("/add")
+    @Transactional
     public R add(@RequestBody YishengyuyueEntity yishengyuyue, HttpServletRequest request){
     	//ValidatorUtils.validateEntity(yishengyuyue);
         yishengyuyueService.insert(yishengyuyue);
+        
+        // 预约成功后立即创建所有通知记录
+        createNotificationRecords(yishengyuyue);
+        
         return R.ok();
     }
 
-
+    /**
+     * 创建通知记录
+     * 预约成功后立即创建所有后续提醒记录
+     */
+    private void createNotificationRecords(YishengyuyueEntity yishengyuyue) {
+        Date yuyueTime = yishengyuyue.getYuyueshijian();
+        if (yuyueTime == null) {
+            return;
+        }
+        
+        String yuyuebianhao = yishengyuyue.getYuyuebianhao();
+        String yishengzhanghao = yishengyuyue.getYishengzhanghao();
+        String zhanghao = yishengyuyue.getZhanghao();
+        
+        // 1. 预约成功通知 - 立即发送
+        TongzhijiluEntity tongzhi1 = new TongzhijiluEntity();
+        tongzhi1.setYuyuebianhao(yuyuebianhao);
+        tongzhi1.setYishengzhanghao(yishengzhanghao);
+        tongzhi1.setZhanghao(zhanghao);
+        tongzhi1.setTongzhileixing(1); // 预约成功通知
+        tongzhi1.setTongzhineirong("您的预约已成功！预约时间：" + new SimpleDateFormat("yyyy-MM-dd HH:mm").format(yuyueTime) + "，医生账号：" + yishengzhanghao);
+        tongzhi1.setFasongzhuangtai(0); // 待发送
+        tongzhi1.setChongshicishu(0);
+        tongzhi1.setJihuafasongshijian(new Date()); // 立即发送
+        tongzhi1.setJiuzhenshijian(yuyueTime);
+        tongzhijiluService.insert(tongzhi1);
+        
+        // 2. 就诊前一天提醒
+        Calendar cal1 = Calendar.getInstance();
+        cal1.setTime(yuyueTime);
+        cal1.add(Calendar.DAY_OF_YEAR, -1);
+        Date oneDayBefore = cal1.getTime();
+        
+        TongzhijiluEntity tongzhi2 = new TongzhijiluEntity();
+        tongzhi2.setYuyuebianhao(yuyuebianhao);
+        tongzhi2.setYishengzhanghao(yishengzhanghao);
+        tongzhi2.setZhanghao(zhanghao);
+        tongzhi2.setTongzhileixing(2); // 就诊前一天提醒
+        tongzhi2.setTongzhineirong("温馨提醒：您明天有预约就诊，就诊时间：" + new SimpleDateFormat("yyyy-MM-dd HH:mm").format(yuyueTime) + "，请准时到达。");
+        tongzhi2.setFasongzhuangtai(0); // 待发送
+        tongzhi2.setChongshicishu(0);
+        tongzhi2.setJihuafasongshijian(oneDayBefore);
+        tongzhi2.setJiuzhenshijian(yuyueTime);
+        tongzhijiluService.insert(tongzhi2);
+        
+        // 3. 就诊前一小时提醒
+        Calendar cal2 = Calendar.getInstance();
+        cal2.setTime(yuyueTime);
+        cal2.add(Calendar.HOUR_OF_DAY, -1);
+        Date oneHourBefore = cal2.getTime();
+        
+        TongzhijiluEntity tongzhi3 = new TongzhijiluEntity();
+        tongzhi3.setYuyuebianhao(yuyuebianhao);
+        tongzhi3.setYishengzhanghao(yishengzhanghao);
+        tongzhi3.setZhanghao(zhanghao);
+        tongzhi3.setTongzhileixing(3); // 就诊前一小时提醒
+        tongzhi3.setTongzhineirong("即将就诊提醒：您预约的就诊将在1小时后开始，就诊时间：" + new SimpleDateFormat("yyyy-MM-dd HH:mm").format(yuyueTime) + "，请做好准备。");
+        tongzhi3.setFasongzhuangtai(0); // 待发送
+        tongzhi3.setChongshicishu(0);
+        tongzhi3.setJihuafasongshijian(oneHourBefore);
+        tongzhi3.setJiuzhenshijian(yuyueTime);
+        tongzhijiluService.insert(tongzhi3);
+    }
 
     /**
      * 修改
@@ -195,7 +251,6 @@ public class YishengyuyueController {
         return R.ok();
     }
 
-
     
 
     /**
@@ -208,11 +263,6 @@ public class YishengyuyueController {
         return R.ok();
     }
     
-	
-
-
-
-
 
     /**
      * （按值统计）
@@ -385,9 +435,6 @@ public class YishengyuyueController {
         return R.ok().put("data", result);
     }
 
-
-
-
     /**
      * 总数量
      */
@@ -404,7 +451,5 @@ public class YishengyuyueController {
         int count = yishengyuyueService.selectCount(MPUtil.sort(MPUtil.between(MPUtil.likeOrEq(ew, yishengyuyue), params), params));
         return R.ok().put("data", count);
     }
-
-
 
 }
