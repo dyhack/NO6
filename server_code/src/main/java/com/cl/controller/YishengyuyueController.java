@@ -29,6 +29,9 @@ import com.cl.entity.view.YishengyuyueView;
 
 import com.cl.service.YishengyuyueService;
 import com.cl.service.TokenService;
+import com.cl.service.SmsService;
+import com.cl.service.YishengService;
+import com.cl.service.YonghuService;
 import com.cl.utils.PageUtils;
 import com.cl.utils.R;
 import com.cl.utils.MPUtil;
@@ -47,6 +50,15 @@ import com.cl.utils.CommonUtil;
 public class YishengyuyueController {
     @Autowired
     private YishengyuyueService yishengyuyueService;
+    
+    @Autowired
+    private SmsService smsService;
+    
+    @Autowired
+    private YishengService yishengService;
+    
+    @Autowired
+    private YonghuService yonghuService;
 
 
 
@@ -149,6 +161,8 @@ public class YishengyuyueController {
     public R save(@RequestBody YishengyuyueEntity yishengyuyue, HttpServletRequest request){
     	//ValidatorUtils.validateEntity(yishengyuyue);
         yishengyuyueService.insert(yishengyuyue);
+        // 发送短信通知医生
+        sendSmsToDoctor(yishengyuyue);
         return R.ok();
     }
     
@@ -160,7 +174,28 @@ public class YishengyuyueController {
     public R add(@RequestBody YishengyuyueEntity yishengyuyue, HttpServletRequest request){
     	//ValidatorUtils.validateEntity(yishengyuyue);
         yishengyuyueService.insert(yishengyuyue);
+        // 发送短信通知医生
+        sendSmsToDoctor(yishengyuyue);
         return R.ok();
+    }
+    
+    /**
+     * 发送短信通知医生
+     */
+    private void sendSmsToDoctor(YishengyuyueEntity yishengyuyue) {
+        try {
+            // 根据医生账号获取医生信息
+            com.cl.entity.YishengEntity doctor = yishengService.selectOne(new com.baomidou.mybatisplus.mapper.EntityWrapper<com.cl.entity.YishengEntity>()
+                .eq("yishengzhanghao", yishengyuyue.getYishengzhanghao()));
+            
+            if (doctor != null && doctor.getDianhua() != null) {
+                String phone = doctor.getDianhua();
+                String content = "尊敬的" + doctor.getYishengxingming() + "医生，您有一个新的预约，请及时查看。";
+                smsService.sendSms(phone, content);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
     }
 
 
@@ -187,12 +222,37 @@ public class YishengyuyueController {
         List<YishengyuyueEntity> list = new ArrayList<YishengyuyueEntity>();
         for(Long id : ids) {
             YishengyuyueEntity yishengyuyue = yishengyuyueService.selectById(id);
+            String oldSfsh = yishengyuyue.getSfsh();
             yishengyuyue.setSfsh(sfsh);
             yishengyuyue.setShhf(shhf);
             list.add(yishengyuyue);
+            
+            // 如果审核通过，发送短信通知用户
+            if ("审核通过".equals(sfsh) && !"审核通过".equals(oldSfsh)) {
+                sendSmsToUser(yishengyuyue);
+            }
         }
         yishengyuyueService.updateBatchById(list);
         return R.ok();
+    }
+    
+    /**
+     * 发送短信通知用户
+     */
+    private void sendSmsToUser(YishengyuyueEntity yishengyuyue) {
+        try {
+            // 根据用户账号获取用户信息
+            com.cl.entity.YonghuEntity user = yonghuService.selectOne(new com.baomidou.mybatisplus.mapper.EntityWrapper<com.cl.entity.YonghuEntity>()
+                .eq("zhanghao", yishengyuyue.getZhanghao()));
+            
+            if (user != null && user.getShouji() != null) {
+                String phone = user.getShouji();
+                String content = "尊敬的" + user.getXingming() + "，您的预约已审核通过，请按时就诊。";
+                smsService.sendSms(phone, content);
+            }
+        } catch (Exception e) {
+            e.printStackTrace();
+        }
     }
 
 
