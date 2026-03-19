@@ -25,9 +25,14 @@ import com.cl.annotation.IgnoreAuth;
 import com.cl.annotation.SysLog;
 
 import com.cl.entity.YishengyuyueEntity;
+import com.cl.entity.YishengEntity;
+import com.cl.entity.YonghuEntity;
 import com.cl.entity.view.YishengyuyueView;
 
 import com.cl.service.YishengyuyueService;
+import com.cl.service.YishengService;
+import com.cl.service.YonghuService;
+import com.cl.service.SmsService;
 import com.cl.service.TokenService;
 import com.cl.utils.PageUtils;
 import com.cl.utils.R;
@@ -47,6 +52,15 @@ import com.cl.utils.CommonUtil;
 public class YishengyuyueController {
     @Autowired
     private YishengyuyueService yishengyuyueService;
+
+    @Autowired
+    private YishengService yishengService;
+
+    @Autowired
+    private YonghuService yonghuService;
+
+    @Autowired
+    private SmsService smsService;
 
 
 
@@ -159,7 +173,19 @@ public class YishengyuyueController {
     @RequestMapping("/add")
     public R add(@RequestBody YishengyuyueEntity yishengyuyue, HttpServletRequest request){
     	//ValidatorUtils.validateEntity(yishengyuyue);
+
+        // 校验用户手机号码
+        if (yishengyuyue.getShouji() != null && !yishengyuyue.getShouji().trim().isEmpty()) {
+            if (!smsService.isValidPhoneNumber(yishengyuyue.getShouji())) {
+                return R.error("用户手机号码格式不正确");
+            }
+        }
+
         yishengyuyueService.insert(yishengyuyue);
+
+        // 预约成功后发送短信通知医生
+        sendSmsToDoctor(yishengyuyue);
+
         return R.ok();
     }
 
@@ -190,13 +216,121 @@ public class YishengyuyueController {
             yishengyuyue.setSfsh(sfsh);
             yishengyuyue.setShhf(shhf);
             list.add(yishengyuyue);
+
+            // 审核通过后发送短信通知用户
+            if ("是".equals(sfsh)) {
+                sendSmsToUser(yishengyuyue);
+            }
         }
         yishengyuyueService.updateBatchById(list);
         return R.ok();
     }
 
+    /**
+     * 发送短信通知医生
+     * @param yishengyuyue 预约信息
+     */
+    private void sendSmsToDoctor(YishengyuyueEntity yishengyuyue) {
+        try {
+            // 获取医生信息
+            String yishengzhanghao = yishengyuyue.getYishengzhanghao();
+            if (yishengzhanghao == null || yishengzhanghao.trim().isEmpty()) {
+                return;
+            }
 
-    
+            YishengEntity yisheng = yishengService.selectOne(
+                new EntityWrapper<YishengEntity>().eq("yishengzhanghao", yishengzhanghao)
+            );
+
+            if (yisheng == null) {
+                return;
+            }
+
+            // 校验医生手机号码
+            String doctorPhone = yisheng.getDianhua();
+            if (doctorPhone == null || doctorPhone.trim().isEmpty()) {
+                return;
+            }
+
+            if (!smsService.isValidPhoneNumber(doctorPhone)) {
+                return;
+            }
+
+            // 构建短信内容
+            String message = String.format(
+                "【医疗预约系统】您好，%s医生，用户%s预约了您的诊疗服务，预约时间：%s，请登录系统查看详情。",
+                yisheng.getYishengxingming() != null ? yisheng.getYishengxingming() : yishengzhanghao,
+                yishengyuyue.getZhanghao() != null ? yishengyuyue.getZhanghao() : "未知用户",
+                yishengyuyue.getYuyueshijian() != null ?
+                    new SimpleDateFormat("yyyy-MM-dd HH:mm").format(yishengyuyue.getYuyueshijian()) : "待定"
+            );
+
+            // 发送短信（带重试机制，最多重试2次）
+            smsService.sendSmsWithRetry(doctorPhone, message, 2);
+
+        } catch (Exception e) {
+            // 短信发送失败不影响主业务流程
+        }
+    }
+
+    /**
+     * 发送短信通知用户
+     * @param yishengyuyue 预约信息
+     */
+    private void sendSmsToUser(YishengyuyueEntity yishengyuyue) {
+        try {
+            // 获取用户信息
+            String zhanghao = yishengyuyue.getZhanghao();
+            if (zhanghao == null || zhanghao.trim().isEmpty()) {
+                return;
+            }
+
+            YonghuEntity yonghu = yonghuService.selectOne(
+                new EntityWrapper<YonghuEntity>().eq("zhanghao", zhanghao)
+            );
+
+            if (yonghu == null) {
+                return;
+            }
+
+            // 校验用户手机号码
+            String userPhone = yonghu.getShouji();
+            if (userPhone == null || userPhone.trim().isEmpty()) {
+                return;
+            }
+
+            if (!smsService.isValidPhoneNumber(userPhone)) {
+                return;
+            }
+
+            // 获取医生信息
+            String yishengzhanghao = yishengyuyue.getYishengzhanghao();
+            String yishengName = yishengzhanghao;
+            if (yishengzhanghao != null && !yishengzhanghao.trim().isEmpty()) {
+                YishengEntity yisheng = yishengService.selectOne(
+                    new EntityWrapper<YishengEntity>().eq("yishengzhanghao", yishengzhanghao)
+                );
+                if (yisheng != null && yisheng.getYishengxingming() != null) {
+                    yishengName = yisheng.getYishengxingming();
+                }
+            }
+
+            // 构建短信内容
+            String message = String.format(
+                "【医疗预约系统】您好，%s，您的预约申请已被%s医生审核通过，预约时间：%s，请按时就诊。",
+                yonghu.getXingming() != null ? yonghu.getXingming() : zhanghao,
+                yishengName,
+                yishengyuyue.getYuyueshijian() != null ?
+                    new SimpleDateFormat("yyyy-MM-dd HH:mm").format(yishengyuyue.getYuyueshijian()) : "待定"
+            );
+
+            // 发送短信（带重试机制，最多重试2次）
+            smsService.sendSmsWithRetry(userPhone, message, 2);
+
+        } catch (Exception e) {
+            // 短信发送失败不影响主业务流程
+        }
+    }
 
     /**
      * 删除
